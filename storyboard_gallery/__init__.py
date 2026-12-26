@@ -10,11 +10,10 @@ import numpy
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 
-from . import native_preview, tiles
+from . import disk_cache, native_preview, tiles
 
 
 THUMBNAIL_EDGE = 256
-IMAGE_TAG = "storyboard_gallery_thumbnail"
 _batch = None
 
 
@@ -84,6 +83,7 @@ def redraw():
 def clear_previews(_filepath):
     native_preview.reset()
     tiles.reset()
+    disk_cache.reset()
 
 
 @persistent
@@ -158,25 +158,10 @@ def refresh_thumbnail(context, scene, quality):
     with context.temp_override(window=window, area=area, region=region, scene=scene, view_layer=layer):
         if layer.depsgraph is None:
             layer.update()
-        width, height, pixels = capture_pixels(scene, layer, space, region, quality)
+        frame = capture_pixels(scene, layer, space, region, quality)
 
-    texture = tiles.texture_from_frame(width, height, pixels)
-    settings = scene.storyboard_gallery
-    old_image = settings.thumbnail
-    image = bpy.data.images.new(f"分镜预览 · {scene.name}", width, height, alpha=True)
-    try:
-        image[IMAGE_TAG] = True
-        image.pixels.foreach_set(pixels)
-        image.update()
-        image.pack()
-        settings.thumbnail = image
-    except Exception:
-        bpy.data.images.remove(image)
-        raise
-
-    tiles.store_thumbnail(scene.session_uid, texture)
-    if old_image is not None and old_image.get(IMAGE_TAG) and old_image.users == 0:
-        bpy.data.images.remove(old_image)
+    disk_cache.write(disk_cache.path_for(scene), frame)
+    native_preview.manual_refresh(scene.session_uid)
 
 
 class STORYBOARD_PG_scene(bpy.types.PropertyGroup):
@@ -500,7 +485,7 @@ class STORYBOARD_OT_refresh(bpy.types.Operator):
                 return {'CANCELLED'}
             try:
                 refresh_thumbnail(context, context.scene, quality)
-            except (RuntimeError, ValueError) as error:
+            except (OSError, RuntimeError, ValueError) as error:
                 self.report({'WARNING'}, str(error))
                 return {'CANCELLED'}
             redraw()
@@ -557,7 +542,7 @@ class STORYBOARD_OT_refresh(bpy.types.Operator):
             try:
                 with context.temp_override(area=area):
                     refresh_thumbnail(context, scene, self._quality)
-            except (RuntimeError, ValueError) as error:
+            except (OSError, RuntimeError, ValueError) as error:
                 self._errors.append(f"{scene.name} · {error}")
             else:
                 self._done += 1
@@ -594,9 +579,18 @@ class STORYBOARD_AP_preferences(bpy.types.AddonPreferences):
         default='1',
         update=lambda self, context: redraw(),
     )
+    refresh_delay_ms: IntProperty(
+        name="停笔刷新延迟（毫秒）",
+        description="停止绘画后，等待多久再自动更新分镜缩略图",
+        default=native_preview.DEFAULT_REFRESH_DELAY_MS,
+        min=0,
+        max=5000,
+        soft_max=1000,
+    )
 
     def draw(self, context):
         self.layout.prop(self, "column_count")
+        self.layout.prop(self, "refresh_delay_ms")
 
 
 class STORYBOARD_MT_options(bpy.types.Menu):
@@ -611,6 +605,7 @@ class STORYBOARD_MT_options(bpy.types.Menu):
         if preferences is not None:
             layout.separator()
             layout.prop_menu_enum(preferences, "column_count", text="画廊列数")
+            layout.prop(preferences, "refresh_delay_ms")
 
 
 class STORYBOARD_MT_sources(bpy.types.Menu):

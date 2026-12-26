@@ -8,22 +8,32 @@ import numpy
 from gpu_extras.batch import batch_for_shader
 from gpu_extras.presets import draw_texture_2d
 
+from . import disk_cache
+
 
 _layouts = {}
-_textures = {}
-_saved_textures = {}
+_visible = {}
+_static_textures = {}
 _handler = None
 PANEL_INSETS = 54
 
 
 def reset():
-    _textures.clear()
-    _saved_textures.clear()
+    _static_textures.clear()
+    _visible.clear()
     _layouts.clear()
 
 
 def forget(region_id):
     _layouts.pop(region_id, None)
+    _visible.pop(region_id, None)
+    prune_textures()
+
+
+def prune_textures():
+    keys = set().union(*_visible.values())
+    for key in _static_textures.keys() - keys:
+        del _static_textures[key]
 
 
 def has_layout(region):
@@ -44,11 +54,10 @@ def panel_visible(area, region):
             and region.width > 1 and panel_width(region) > PANEL_INSETS)
 
 
-def store_thumbnail(uid, texture):
-    _saved_textures[uid] = texture
-    for key in list(_textures):
+def invalidate(uid):
+    for key in tuple(_static_textures):
         if key[0] == uid:
-            del _textures[key]
+            del _static_textures[key]
 
 
 def key_for(source, strip):
@@ -62,20 +71,21 @@ def texture_from_frame(width, height, rgba):
 
 
 def update(key, frame):
-    _textures[key] = texture_from_frame(*frame)
+    _static_textures[key] = texture_from_frame(*frame)
 
 
-def has_cached_frame(key, scene):
-    if key in _textures or scene.session_uid in _saved_textures or scene.storyboard_gallery.thumbnail:
-        return True
-    return scene.preview is not None and all(scene.preview.image_size)
+def has_cached_frame(key):
+    return _static_textures.get(key) is not None
 
 
-def saved_texture(scene):
-    # Scene/image data can roll back independently of the gallery's display cache.
-    uid = scene.session_uid
-    if uid in _saved_textures:
-        return _saved_textures[uid]
+def load_texture(scene, source, strip_name):
+    for path in disk_cache.candidates(scene, source, strip_name):
+        try:
+            return texture_from_frame(*disk_cache.read(path))
+        except (OSError, RuntimeError, ValueError, TypeError):
+            continue
+
+    # Older projects can still display their existing packed thumbnails.
     image = scene.storyboard_gallery.thumbnail
     if image:
         width, height = image.size
@@ -89,9 +99,7 @@ def saved_texture(scene):
             return None
         width, height = preview.image_size
         pixels = preview.image_pixels_float[:]
-    texture = texture_from_frame(width, height, pixels)
-    _saved_textures[uid] = texture
-    return texture
+    return texture_from_frame(width, height, pixels)
 
 
 def layout_grid(context, layout, source, strips, active, columns=1):
@@ -153,6 +161,11 @@ def draw_grid():
         return
     columns, cell_width, height, scale, entries = layout
     scenes = {scene.session_uid: scene for scene in bpy.data.scenes}
+    source = scenes.get(entries[0][0][1]) if entries else None
+    if source is None:
+        forget(region.as_pointer())
+        native_preview.unwatch(region.as_pointer())
+        return
     project = region.view2d.view_to_region
     border = max(1, round(1.6 * scale))
     visible = []
@@ -172,7 +185,9 @@ def draw_grid():
         visible.append(key)
         if active:
             selected = key
-        texture = _textures.get(key) or saved_texture(scene)
+        if key not in _static_textures:
+            _static_textures[key] = load_texture(scene, source, key[2])
+        texture = _static_textures[key]
         width, tile_height = right - x, upper - y
         outline = (0.24, 0.53, 0.89, 1.0) if active else (0.15, 0.15, 0.15, 1.0)
         rectangle(x - border, y - border, width + 2 * border, tile_height + 2 * border, outline)
@@ -183,6 +198,8 @@ def draw_grid():
         ratio = min(width / texture.width, tile_height / texture.height)
         w, h = round(texture.width * ratio), round(texture.height * ratio)
         draw_texture_2d(texture, (x + (width - w) // 2, y + (tile_height - h) // 2), w, h)
+    _visible[region.as_pointer()] = set(visible)
+    prune_textures()
     native_preview.watch(region, selected, visible)
 
 

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "storyboard_gallery"
-version = "0.6.1"
+version = "0.7.2"
 name = "分镜画廊 | Storyboard Gallery"
 tagline = "Browse camera scene strips in sequence order"
 maintainer = "Storyboard Gallery contributors"
@@ -9,4 +9,4 @@ blender_version_min = "5.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Sample the native Sequencer preview via a temporary image"
+files = "Cache thumbnails in Blender's temporary directory"
