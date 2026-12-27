@@ -630,7 +630,29 @@ class STORYBOARD_PT_gallery(bpy.types.Panel):
     bl_category = "分镜画廊"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_options = {'HIDE_HEADER'}
+    # Blender inserts headerless panels before regular tabs, including Item.
+    bl_options = {'HEADER_LAYOUT_EXPAND'}
+
+    def draw_header(self, context):
+        # Blender skips draw() when collapsed. Discard the old grid in that case.
+        tiles.forget(context.region.as_pointer())
+        if not properties_ready():
+            return
+        layout = self.layout
+        layout.operator_context = 'EXEC_DEFAULT'
+        source = gallery_source(context)
+
+        toolbar = layout.row(align=True)
+        toolbar.menu(
+            STORYBOARD_MT_sources.bl_idname, text=source.name if source else "选剪辑场景",
+            translate=source is None, icon='SEQUENCE',
+        )
+        refresh = toolbar.row(align=True)
+        refresh.enabled = source is not None and bool(scene_strips(source))
+        refresh.operator(
+            STORYBOARD_OT_refresh.bl_idname, text="", icon='FILE_REFRESH',
+        ).all_scenes = True
+        toolbar.menu(STORYBOARD_MT_options.bl_idname, text="", icon='DOWNARROW_HLT')
 
     def draw(self, context):
         layout = self.layout
@@ -643,20 +665,6 @@ class STORYBOARD_PT_gallery(bpy.types.Panel):
             return
         source = gallery_source(context)
         strips = scene_strips(source) if source is not None else []
-
-        toolbar = layout.row(align=True)
-        toolbar.menu(
-            STORYBOARD_MT_sources.bl_idname, text=source.name if source else "选剪辑场景",
-            translate=source is None, icon='SEQUENCE',
-        )
-        refresh = toolbar.row(align=True)
-        refresh.enabled = bool(strips)
-        refresh.operator(
-            STORYBOARD_OT_refresh.bl_idname, text="", icon='FILE_REFRESH',
-        ).all_scenes = True
-        toolbar.menu(STORYBOARD_MT_options.bl_idname, text="", icon='DOWNARROW_HLT')
-
-        tiles.forget(context.region.as_pointer())
         if not strips:
             if source is not None:
                 layout.label(text="剪辑中暂无可用的相机场景片段")

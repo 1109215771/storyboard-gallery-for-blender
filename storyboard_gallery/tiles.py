@@ -158,6 +158,7 @@ def draw_grid():
         return
     layout = _layouts.get(region.as_pointer())
     if not layout:
+        native_preview.unwatch(region.as_pointer())
         return
     columns, cell_width, height, scale, entries = layout
     scenes = {scene.session_uid: scene for scene in bpy.data.scenes}
@@ -172,7 +173,7 @@ def draw_grid():
     selected = None
     for index, (key, active) in enumerate(entries):
         row, col = divmod(index, columns)
-        # Headerless sidebar: panel inset and one source selector row.
+        # Panel inset and one header containing the source selector.
         left = 17 + col * cell_width
         top = -34 - row * height
         x, y = project((left + 2) * scale, (top - height + 2) * scale, clip=False)
